@@ -136,6 +136,13 @@ void CHyprGroupBarDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMoni
     static auto PTEXTOFFSET                = CConfigValue<Config::INTEGER>("group:groupbar:text_offset");
     static auto PTEXTPADDING               = CConfigValue<Config::INTEGER>("group:groupbar:text_padding");
     static auto PBLUR                      = CConfigValue<Config::BOOL>("group:groupbar:blur");
+    static auto PKEEPACTIVEWHENUNFOCUSED   = CConfigValue<Config::BOOL>("group:groupbar:keep_active_when_unfocused");
+    static auto PUNFOCUSEDOPACITY          = CConfigValue<Config::FLOAT>("group:groupbar:unfocused_opacity");
+    static auto PINDCOLACTIVE              = CConfigValue<Config::INTEGER>("group:groupbar:col.indicator_active");
+    static auto PINDCOLINACTIVE            = CConfigValue<Config::INTEGER>("group:groupbar:col.indicator_inactive");
+    static auto PINDCOLLOCKEDACTIVE        = CConfigValue<Config::INTEGER>("group:groupbar:col.indicator_locked_active");
+    static auto PINDCOLLOCKEDINACTIVE      = CConfigValue<Config::INTEGER>("group:groupbar:col.indicator_locked_inactive");
+    static auto PROUNDONLYOUTER            = CConfigValue<Config::BOOL>("group:groupbar:round_only_outer");
     auto* const GROUPCOLACTIVE             = sc<Config::CGradientValueData*>(PGROUPCOLACTIVE.ptr());
     auto* const GROUPCOLINACTIVE           = sc<Config::CGradientValueData*>(PGROUPCOLINACTIVE.ptr());
     auto* const GROUPCOLACTIVELOCKED       = sc<Config::CGradientValueData*>(PGROUPCOLACTIVELOCKED.ptr());
@@ -151,13 +158,34 @@ void CHyprGroupBarDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMoni
     if (DESIREDHEIGHT != ASSIGNEDBOX.h)
         Render::decorationPositioner()->repositionDeco(this);
 
-    float xoff = 0;
-    float yoff = 0;
+    float             xoff = 0;
+    float             yoff = 0;
 
-    bool  blur = *PBLUR != 0;
+    bool              blur = *PBLUR != 0;
+
+    const auto&       GROUP        = m_window->grouping().group();
+    const bool        GROUPLOCKED  = GROUP->locked() || Desktop::windowState()->groupsLocked();
+    const auto* const PCOLACTIVE   = GROUPLOCKED ? GROUPCOLACTIVELOCKED : GROUPCOLACTIVE;
+    const auto* const PCOLINACTIVE = GROUPLOCKED ? GROUPCOLINACTIVELOCKED : GROUPCOLINACTIVE;
+
+    // the indicator defaults to the tab color it sits under, -1 meaning "unset"
+    const auto       INDCOLACTIVE         = GROUPLOCKED ? *PINDCOLLOCKEDACTIVE : *PINDCOLACTIVE;
+    const auto       INDCOLINACTIVE       = GROUPLOCKED ? *PINDCOLLOCKEDINACTIVE : *PINDCOLINACTIVE;
+    const CHyprColor COLINDICATORACTIVE   = INDCOLACTIVE == -1 ? PCOLACTIVE->m_colors[0] : CHyprColor(INDCOLACTIVE);
+    const CHyprColor COLINDICATORINACTIVE = INDCOLINACTIVE == -1 ? PCOLINACTIVE->m_colors[0] : CHyprColor(INDCOLINACTIVE);
+
+    // the gradient and the indicator only share an edge when nothing separates them. the corners on
+    // that edge are interior to the bar, so round_only_outer squares them and leaves the outside round.
+    const bool  SQUAREINNEREDGE = *PROUNDONLYOUTER && *PINDICATORGAP == 0 && *PINDICATORHEIGHT > 0 && *PGRADIENTS && *PHEIGHT > 0;
+
+    const auto  FOCUSEDWINDOW = Desktop::focusState()->window();
+    const auto  ACTIVEWINDOW  = *PKEEPACTIVEWHENUNFOCUSED ? GROUP->current() : FOCUSEDWINDOW;
+    const bool  GROUPFOCUSED  = FOCUSEDWINDOW && FOCUSEDWINDOW->grouping().group() == GROUP;
+    const float BARALPHA      = a * (GROUPFOCUSED ? 1.F : *PUNFOCUSEDOPACITY);
 
     for (int i = 0; i < barsToDraw; ++i) {
         const auto WINDOWINDEX = *PSTACKED ? m_dwGroupMembers.size() - i - 1 : i;
+        const bool ACTIVE      = m_dwGroupMembers[WINDOWINDEX] == ACTIVEWINDOW;
 
         const auto FLOATING_OFFSET = presentation.floatingOffset;
         CBox rect = {ASSIGNEDBOX.x + xoff - pMonitor->m_position.x + FLOATING_OFFSET.x,
@@ -165,12 +193,8 @@ void CHyprGroupBarDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMoni
 
         rect.scale(pMonitor->m_scale).round();
 
-        const bool        GROUPLOCKED  = m_window->grouping().group()->locked() || Desktop::windowState()->groupsLocked();
-        const auto* const PCOLACTIVE   = GROUPLOCKED ? GROUPCOLACTIVELOCKED : GROUPCOLACTIVE;
-        const auto* const PCOLINACTIVE = GROUPLOCKED ? GROUPCOLINACTIVELOCKED : GROUPCOLINACTIVE;
-
-        CHyprColor        color = m_dwGroupMembers[WINDOWINDEX].lock() == Desktop::focusState()->window() ? PCOLACTIVE->m_colors[0] : PCOLINACTIVE->m_colors[0];
-        color.a *= a;
+        CHyprColor color = ACTIVE ? COLINDICATORACTIVE : COLINDICATORINACTIVE;
+        color.a *= BARALPHA;
 
         if (!rect.empty()) {
             CRectPassElement::SRectData rectdata;
@@ -181,18 +205,26 @@ void CHyprGroupBarDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMoni
             if (*PROUNDING) {
                 rectdata.round         = *PROUNDING;
                 rectdata.roundingPower = *PROUNDINGPOWER;
+
+                const double offset = *PROUNDING * 2;
+
+                // the box is grown past the edges whose corners should stay square and clipped back, so
+                // that the rounding happens outside of what ends up drawn
                 if (*PROUNDONLYEDGES && barsToDraw > 1) {
-                    rectdata.round      = 0;
-                    const double offset = *PROUNDING * 2;
                     if (i == 0) {
-                        rectdata.round   = *PROUNDING;
                         rectdata.clipBox = rect;
-                        rectdata.box     = CBox{rect.pos(), Vector2D{rect.w + offset, rect.h}};
+                        rectdata.box     = CBox{rectdata.box.pos(), Vector2D{rectdata.box.w + offset, rectdata.box.h}};
                     } else if (i == barsToDraw - 1) {
-                        rectdata.round   = *PROUNDING;
                         rectdata.clipBox = rect;
-                        rectdata.box     = CBox{rect.pos() - Vector2D{offset, 0.F}, Vector2D{rect.w + offset, rect.h}};
-                    }
+                        rectdata.box     = CBox{rectdata.box.pos() - Vector2D{offset, 0.F}, Vector2D{rectdata.box.w + offset, rectdata.box.h}};
+                    } else
+                        rectdata.round = 0;
+                }
+
+                // the indicator's top edge is the one shared with the gradient
+                if (SQUAREINNEREDGE && rectdata.round.isRounded()) {
+                    rectdata.clipBox = rect;
+                    rectdata.box     = CBox{rectdata.box.pos() - Vector2D{0.F, offset}, Vector2D{rectdata.box.w, rectdata.box.h + offset}};
                 }
             }
             Render::IHyprRenderer::addPassElement(ctx, makeUnique<CRectPassElement>(rectdata));
@@ -205,30 +237,35 @@ void CHyprGroupBarDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMoni
 
         if (!rect.empty()) {
             if (*PGRADIENTS) {
-                const auto GRADIENTTEX = (m_dwGroupMembers[WINDOWINDEX] == Desktop::focusState()->window() ? (GROUPLOCKED ? m_tGradientLockedActive : m_tGradientActive) :
-                                                                                                             (GROUPLOCKED ? m_tGradientLockedInactive : m_tGradientInactive));
+                const auto GRADIENTTEX = ACTIVE ? (GROUPLOCKED ? m_tGradientLockedActive : m_tGradientActive) : (GROUPLOCKED ? m_tGradientLockedInactive : m_tGradientInactive);
                 if (GRADIENTTEX && GRADIENTTEX->ok()) {
                     CTexPassElement::SRenderData data;
                     data.tex                   = GRADIENTTEX;
                     data.blur                  = blur;
                     data.box                   = rect;
-                    data.a                     = a;
+                    data.a                     = BARALPHA;
                     data.workspacePresentation = presentation;
                     if (*PGRADIENTROUNDING) {
                         data.round         = *PGRADIENTROUNDING;
                         data.roundingPower = *PGRADIENTROUNDINGPOWER;
+
+                        const double offset = *PGRADIENTROUNDING * 2;
+
                         if (*PGRADIENTROUNDINGONLYEDGES && barsToDraw > 1) {
-                            data.round          = 0;
-                            const double offset = *PGRADIENTROUNDING * 2;
                             if (i == 0) {
-                                data.round   = *PGRADIENTROUNDING;
                                 data.clipBox = rect;
-                                data.box     = CBox{rect.pos(), Vector2D{rect.w + offset, rect.h}};
+                                data.box     = CBox{data.box.pos(), Vector2D{data.box.w + offset, data.box.h}};
                             } else if (i == barsToDraw - 1) {
-                                data.round   = *PGRADIENTROUNDING;
                                 data.clipBox = rect;
-                                data.box     = CBox{rect.pos() - Vector2D{offset, 0.F}, Vector2D{rect.w + offset, rect.h}};
-                            }
+                                data.box     = CBox{data.box.pos() - Vector2D{offset, 0.F}, Vector2D{data.box.w + offset, data.box.h}};
+                            } else
+                                data.round = 0;
+                        }
+
+                        // the gradient's bottom edge is the one shared with the indicator
+                        if (SQUAREINNEREDGE && data.round.isRounded()) {
+                            data.clipBox = rect;
+                            data.box     = CBox{data.box.pos(), Vector2D{data.box.w, data.box.h + offset}};
                         }
                     }
                     Render::IHyprRenderer::addPassElement(ctx, makeUnique<CTexPassElement>(data));
@@ -247,7 +284,7 @@ void CHyprGroupBarDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMoni
                             .get();
 
                 SP<ITexture> titleTex;
-                if (m_dwGroupMembers[WINDOWINDEX] == Desktop::focusState()->window())
+                if (ACTIVE)
                     titleTex = GROUPLOCKED ? pTitleTex->m_texLockedActive : pTitleTex->m_texActive;
                 else
                     titleTex = GROUPLOCKED ? pTitleTex->m_texLockedInactive : pTitleTex->m_texInactive;
@@ -261,7 +298,7 @@ void CHyprGroupBarDecoration::draw(Render::CRenderContext& ctx, PHLMONITOR pMoni
                 CTexPassElement::SRenderData data;
                 data.tex = titleTex;
                 data.box = rect;
-                data.a   = a;
+                data.a   = BARALPHA;
                 Render::IHyprRenderer::addPassElement(ctx, makeUnique<CTexPassElement>(std::move(data)));
             }
         }

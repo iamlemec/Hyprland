@@ -353,6 +353,14 @@ TEST_CASE(groupLock) {
     }
 }
 
+TEST_CASE(groupbarKeepActiveWhenUnfocused) {
+    OK(getFromSocket("/eval assert(hl.get_config('group.groupbar.keep_active_when_unfocused') == false)"));
+    OK(getFromSocket("/eval hl.config({ group = { groupbar = { keep_active_when_unfocused = true } } })"));
+    OK(getFromSocket("/eval assert(hl.get_config('group.groupbar.keep_active_when_unfocused') == true)"));
+    OK(getFromSocket("/eval hl.config({ group = { groupbar = { keep_active_when_unfocused = false } } })"));
+    OK(getFromSocket("/eval assert(hl.get_config('group.groupbar.keep_active_when_unfocused') == false)"));
+}
+
 TEST_CASE(groupbarMiddleClick) {
     // Test groupbar middle click close config
     {
