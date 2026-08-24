@@ -135,6 +135,11 @@ void CHyprGroupBarDecoration::draw(PHLMONITOR pMonitor, float const& a) {
     static auto PTEXTOFFSET                = CConfigValue<Config::INTEGER>("group:groupbar:text_offset");
     static auto PTEXTPADDING               = CConfigValue<Config::INTEGER>("group:groupbar:text_padding");
     static auto PBLUR                      = CConfigValue<Config::INTEGER>("group:groupbar:blur");
+    static auto PUNFOCUSEDOPACITY          = CConfigValue<Config::FLOAT>("group:groupbar:unfocused_opacity");
+    static auto PINDCOLACTIVE              = CConfigValue<Config::INTEGER>("group:groupbar:col.indicator_active");
+    static auto PINDCOLINACTIVE            = CConfigValue<Config::INTEGER>("group:groupbar:col.indicator_inactive");
+    static auto PINDCOLLOCKEDACTIVE        = CConfigValue<Config::INTEGER>("group:groupbar:col.indicator_locked_active");
+    static auto PINDCOLLOCKEDINACTIVE      = CConfigValue<Config::INTEGER>("group:groupbar:col.indicator_locked_inactive");
     auto* const GROUPCOLACTIVE             = sc<Config::CGradientValueData*>((PGROUPCOLACTIVE.ptr()));
     auto* const GROUPCOLINACTIVE           = sc<Config::CGradientValueData*>((PGROUPCOLINACTIVE.ptr()));
     auto* const GROUPCOLACTIVELOCKED       = sc<Config::CGradientValueData*>((PGROUPCOLACTIVELOCKED.ptr()));
@@ -150,10 +155,28 @@ void CHyprGroupBarDecoration::draw(PHLMONITOR pMonitor, float const& a) {
     if (DESIREDHEIGHT != ASSIGNEDBOX.h)
         g_pDecorationPositioner->repositionDeco(this);
 
-    float xoff = 0;
-    float yoff = 0;
+    float             xoff = 0;
+    float             yoff = 0;
 
-    bool  blur = *PBLUR != 0;
+    bool              blur = *PBLUR != 0;
+
+    const auto&       GROUP        = m_window->grouping().group();
+    const auto        CURRENT      = GROUP->current();
+    const bool        GROUPLOCKED  = GROUP->locked() || Desktop::windowState()->groupsLocked();
+    const auto* const PCOLACTIVE   = GROUPLOCKED ? GROUPCOLACTIVELOCKED : GROUPCOLACTIVE;
+    const auto* const PCOLINACTIVE = GROUPLOCKED ? GROUPCOLINACTIVELOCKED : GROUPCOLINACTIVE;
+
+    // the indicator defaults to the tab color it sits under, -1 meaning "unset"
+    const auto       INDCOLACTIVE         = GROUPLOCKED ? *PINDCOLLOCKEDACTIVE : *PINDCOLACTIVE;
+    const auto       INDCOLINACTIVE       = GROUPLOCKED ? *PINDCOLLOCKEDINACTIVE : *PINDCOLINACTIVE;
+    const CHyprColor COLINDICATORACTIVE   = INDCOLACTIVE == -1 ? PCOLACTIVE->m_colors[0] : CHyprColor(INDCOLACTIVE);
+    const CHyprColor COLINDICATORINACTIVE = INDCOLINACTIVE == -1 ? PCOLINACTIVE->m_colors[0] : CHyprColor(INDCOLINACTIVE);
+
+    // the current member keeps the active look even while the group is unfocused, so the bar always
+    // shows which window it is displaying. the bar as a whole fades instead.
+    const auto  FOCUSEDWINDOW = Desktop::focusState()->window();
+    const bool  GROUPFOCUSED  = FOCUSEDWINDOW && FOCUSEDWINDOW->grouping().group() == GROUP;
+    const float BARALPHA      = a * (GROUPFOCUSED ? 1.F : *PUNFOCUSEDOPACITY);
 
     for (int i = 0; i < barsToDraw; ++i) {
         const auto WINDOWINDEX = *PSTACKED ? m_dwGroupMembers.size() - i - 1 : i;
@@ -164,12 +187,8 @@ void CHyprGroupBarDecoration::draw(PHLMONITOR pMonitor, float const& a) {
 
         rect.scale(pMonitor->m_scale).round();
 
-        const bool        GROUPLOCKED  = m_window->grouping().group()->locked() || Desktop::windowState()->groupsLocked();
-        const auto* const PCOLACTIVE   = GROUPLOCKED ? GROUPCOLACTIVELOCKED : GROUPCOLACTIVE;
-        const auto* const PCOLINACTIVE = GROUPLOCKED ? GROUPCOLINACTIVELOCKED : GROUPCOLINACTIVE;
-
-        CHyprColor        color = m_dwGroupMembers[WINDOWINDEX].lock() == Desktop::focusState()->window() ? PCOLACTIVE->m_colors[0] : PCOLINACTIVE->m_colors[0];
-        color.a *= a;
+        CHyprColor color = m_dwGroupMembers[WINDOWINDEX].lock() == CURRENT ? COLINDICATORACTIVE : COLINDICATORINACTIVE;
+        color.a *= BARALPHA;
 
         if (!rect.empty()) {
             CRectPassElement::SRectData rectdata;
@@ -199,18 +218,20 @@ void CHyprGroupBarDecoration::draw(PHLMONITOR pMonitor, float const& a) {
         rect = {ASSIGNEDBOX.x + xoff - pMonitor->m_position.x + FLOATING_OFFSET.x,
                 ASSIGNEDBOX.y + ASSIGNEDBOX.h - floor(yoff) - ONEBARHEIGHT - pMonitor->m_position.y + FLOATING_OFFSET.y, m_barWidth,
                 (*PGRADIENTS || *PRENDERTITLES ? *PHEIGHT : 0)};
-        rect.scale(pMonitor->m_scale);
+        // snap to whole pixels like the indicator does, otherwise on fractional scales the shared
+        // edge lands mid-pixel and leaves a hairline gap between the two
+        rect.scale(pMonitor->m_scale).round();
 
         if (!rect.empty()) {
             if (*PGRADIENTS) {
-                const auto GRADIENTTEX = (m_dwGroupMembers[WINDOWINDEX] == Desktop::focusState()->window() ? (GROUPLOCKED ? m_tGradientLockedActive : m_tGradientActive) :
-                                                                                                             (GROUPLOCKED ? m_tGradientLockedInactive : m_tGradientInactive));
+                const auto GRADIENTTEX = (m_dwGroupMembers[WINDOWINDEX] == CURRENT ? (GROUPLOCKED ? m_tGradientLockedActive : m_tGradientActive) :
+                                                                                     (GROUPLOCKED ? m_tGradientLockedInactive : m_tGradientInactive));
                 if (GRADIENTTEX && GRADIENTTEX->ok()) {
                     CTexPassElement::SRenderData data;
                     data.tex  = GRADIENTTEX;
                     data.blur = blur;
                     data.box  = rect;
-                    data.a    = a;
+                    data.a    = BARALPHA;
                     if (*PGRADIENTROUNDING) {
                         data.round         = *PGRADIENTROUNDING;
                         data.roundingPower = *PGRADIENTROUNDINGPOWER;
@@ -244,7 +265,7 @@ void CHyprGroupBarDecoration::draw(PHLMONITOR pMonitor, float const& a) {
                             .get();
 
                 SP<ITexture> titleTex;
-                if (m_dwGroupMembers[WINDOWINDEX] == Desktop::focusState()->window())
+                if (m_dwGroupMembers[WINDOWINDEX] == CURRENT)
                     titleTex = GROUPLOCKED ? pTitleTex->m_texLockedActive : pTitleTex->m_texActive;
                 else
                     titleTex = GROUPLOCKED ? pTitleTex->m_texLockedInactive : pTitleTex->m_texInactive;
@@ -258,7 +279,7 @@ void CHyprGroupBarDecoration::draw(PHLMONITOR pMonitor, float const& a) {
                 CTexPassElement::SRenderData data;
                 data.tex = titleTex;
                 data.box = rect;
-                data.a   = a;
+                data.a   = BARALPHA;
                 g_pHyprRenderer->addPassElement(makeUnique<CTexPassElement>(std::move(data)));
             }
         }
