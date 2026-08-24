@@ -140,6 +140,7 @@ void CHyprGroupBarDecoration::draw(PHLMONITOR pMonitor, float const& a) {
     static auto PINDCOLINACTIVE            = CConfigValue<Config::INTEGER>("group:groupbar:col.indicator_inactive");
     static auto PINDCOLLOCKEDACTIVE        = CConfigValue<Config::INTEGER>("group:groupbar:col.indicator_locked_active");
     static auto PINDCOLLOCKEDINACTIVE      = CConfigValue<Config::INTEGER>("group:groupbar:col.indicator_locked_inactive");
+    static auto PROUNDONLYOUTER            = CConfigValue<Config::INTEGER>("group:groupbar:round_only_outer");
     auto* const GROUPCOLACTIVE             = sc<Config::CGradientValueData*>((PGROUPCOLACTIVE.ptr()));
     auto* const GROUPCOLINACTIVE           = sc<Config::CGradientValueData*>((PGROUPCOLINACTIVE.ptr()));
     auto* const GROUPCOLACTIVELOCKED       = sc<Config::CGradientValueData*>((PGROUPCOLACTIVELOCKED.ptr()));
@@ -172,6 +173,10 @@ void CHyprGroupBarDecoration::draw(PHLMONITOR pMonitor, float const& a) {
     const CHyprColor COLINDICATORACTIVE   = INDCOLACTIVE == -1 ? PCOLACTIVE->m_colors[0] : CHyprColor(INDCOLACTIVE);
     const CHyprColor COLINDICATORINACTIVE = INDCOLINACTIVE == -1 ? PCOLINACTIVE->m_colors[0] : CHyprColor(INDCOLINACTIVE);
 
+    // the gradient and the indicator only share an edge when nothing separates them. the corners on
+    // that edge are interior to the bar, so round_only_outer squares them and leaves the outside round.
+    const bool SQUAREINNEREDGE = *PROUNDONLYOUTER && *PINDICATORGAP == 0 && *PINDICATORHEIGHT > 0 && *PGRADIENTS && *PHEIGHT > 0;
+
     // the current member keeps the active look even while the group is unfocused, so the bar always
     // shows which window it is displaying. the bar as a whole fades instead.
     const auto  FOCUSEDWINDOW = Desktop::focusState()->window();
@@ -198,18 +203,26 @@ void CHyprGroupBarDecoration::draw(PHLMONITOR pMonitor, float const& a) {
             if (*PROUNDING) {
                 rectdata.round         = *PROUNDING;
                 rectdata.roundingPower = *PROUNDINGPOWER;
+
+                const double offset = *PROUNDING * 2;
+
+                // the box is grown past the edges whose corners should stay square and clipped back, so
+                // that the rounding happens outside of what ends up drawn
                 if (*PROUNDONLYEDGES && barsToDraw > 1) {
-                    rectdata.round      = 0;
-                    const double offset = *PROUNDING * 2;
                     if (i == 0) {
-                        rectdata.round   = *PROUNDING;
                         rectdata.clipBox = rect;
-                        rectdata.box     = CBox{rect.pos(), Vector2D{rect.w + offset, rect.h}};
+                        rectdata.box     = CBox{rectdata.box.pos(), Vector2D{rectdata.box.w + offset, rectdata.box.h}};
                     } else if (i == barsToDraw - 1) {
-                        rectdata.round   = *PROUNDING;
                         rectdata.clipBox = rect;
-                        rectdata.box     = CBox{rect.pos() - Vector2D{offset, 0.F}, Vector2D{rect.w + offset, rect.h}};
-                    }
+                        rectdata.box     = CBox{rectdata.box.pos() - Vector2D{offset, 0.F}, Vector2D{rectdata.box.w + offset, rectdata.box.h}};
+                    } else
+                        rectdata.round = 0;
+                }
+
+                // the indicator's top edge is the one shared with the gradient
+                if (SQUAREINNEREDGE && rectdata.round) {
+                    rectdata.clipBox = rect;
+                    rectdata.box     = CBox{rectdata.box.pos() - Vector2D{0.F, offset}, Vector2D{rectdata.box.w, rectdata.box.h + offset}};
                 }
             }
             g_pHyprRenderer->addPassElement(makeUnique<CRectPassElement>(rectdata));
@@ -235,18 +248,24 @@ void CHyprGroupBarDecoration::draw(PHLMONITOR pMonitor, float const& a) {
                     if (*PGRADIENTROUNDING) {
                         data.round         = *PGRADIENTROUNDING;
                         data.roundingPower = *PGRADIENTROUNDINGPOWER;
+
+                        const double offset = *PGRADIENTROUNDING * 2;
+
                         if (*PGRADIENTROUNDINGONLYEDGES && barsToDraw > 1) {
-                            data.round          = 0;
-                            const double offset = *PGRADIENTROUNDING * 2;
                             if (i == 0) {
-                                data.round   = *PGRADIENTROUNDING;
                                 data.clipBox = rect;
-                                data.box     = CBox{rect.pos(), Vector2D{rect.w + offset, rect.h}};
+                                data.box     = CBox{data.box.pos(), Vector2D{data.box.w + offset, data.box.h}};
                             } else if (i == barsToDraw - 1) {
-                                data.round   = *PGRADIENTROUNDING;
                                 data.clipBox = rect;
-                                data.box     = CBox{rect.pos() - Vector2D{offset, 0.F}, Vector2D{rect.w + offset, rect.h}};
-                            }
+                                data.box     = CBox{data.box.pos() - Vector2D{offset, 0.F}, Vector2D{data.box.w + offset, data.box.h}};
+                            } else
+                                data.round = 0;
+                        }
+
+                        // the gradient's bottom edge is the one shared with the indicator
+                        if (SQUAREINNEREDGE && data.round) {
+                            data.clipBox = rect;
+                            data.box     = CBox{data.box.pos(), Vector2D{data.box.w, data.box.h + offset}};
                         }
                     }
                     g_pHyprRenderer->addPassElement(makeUnique<CTexPassElement>(data));

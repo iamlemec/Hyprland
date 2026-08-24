@@ -537,6 +537,7 @@ std::vector<SP<IValue>> Values::getConfigValues() {
         MS<Float>("group:groupbar:gradient_rounding_power", "rounding power of groupbar gradient corners (2 is a circle)", 2, {.min = 1, .max = 10}),
         MS<Bool>("group:groupbar:round_only_edges", "if yes, will only round at the groupbar edges", true),
         MS<Bool>("group:groupbar:gradient_round_only_edges", "if yes, will only round at the groupbar gradient edges", true),
+        MS<Bool>("group:groupbar:round_only_outer", "if yes, will not round the corners on the edge the gradient and the indicator share", false),
         MS<Color>("group:groupbar:text_color", "color for window titles in the groupbar", 0xffffffff),
         MS<Color>("group:groupbar:text_color_inactive", "color for inactive windows' titles in the groupbar", -1),
         MS<Color>("group:groupbar:text_color_locked_active", "color for the active window's title in a locked group", -1),
